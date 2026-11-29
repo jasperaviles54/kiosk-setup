@@ -1,6 +1,6 @@
 # =====================================================================
-#  LaGuardia Kiosk Manager  -  single-tool GUI for managing the tablets.
-#  Crisp text (DPI-aware), live status + tablet info, app picker for Extract.
+#  Company Phone Manager  -  single-tool GUI for managing the kiosk phone.
+#  Crisp text (DPI-aware), live status + phone info, app picker for Extract.
 # =====================================================================
 
 # --- DPI awareness FIRST (before any window) so text isn't blurry on scaled displays ---
@@ -29,9 +29,8 @@ function Find-Adb {
   if (Test-Path $local) { return $local }
   $cmd = Get-Command adb -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
-  return $local
+  return $null
 }
-$adb = Find-Adb
 
 # palette
 $cBg     = [System.Drawing.Color]::FromArgb(15,27,61)
@@ -46,23 +45,24 @@ $ProvisionWork = {
   param($adb, $root)
   function ok($m) { Write-Output ([string]$m) }
   & $adb start-server *> $null
-  ok "Looking for the tablet (unlock it + tap 'Allow' if asked)..."
+  ok "Looking for the phone (unlock it + tap 'Allow' if asked)..."
   $ready = $false
-  for ($i = 0; $i -lt 90 -and -not $ready; $i++) {
+  $waitSeconds = 30
+  for ($i = 0; $i -lt $waitSeconds -and -not $ready; $i++) {
     $list = (& $adb devices | Out-String)
     if ($list -match "(?m)\tdevice\s*$") { $ready = $true; break }
     elseif ($list -match "unauthorized") { ok "  UNAUTHORIZED -> unlock the screen + tap 'Allow'..." }
     elseif ($list -match "offline")      { ok "  offline -> unplug/replug the cable..." }
-    else                                  { ok "  no tablet yet -> check the cable + USB debugging..." }
-    Start-Sleep -Seconds 2
+    else                                  { ok "  no phone yet -> check the cable + USB debugging..." }
+    Start-Sleep -Seconds 1
   }
-  if (-not $ready) { ok "Gave up waiting for an authorized tablet."; return }
+  if (-not $ready) { ok "No authorized phone found after $waitSeconds seconds. Connect it, then click Set up / Update phone again."; return }
   ok "Device authorized."
   $kiosk = Join-Path $root "kioskapp\build\kiosk-signed.apk"
   if (-not (Test-Path $kiosk)) { ok "ERROR: kiosk app not found at $kiosk"; return }
   $owner = (& $adb shell dpm list-owners | Out-String)
   if ($owner -match "com\.laguardia\.kiosk") {
-    ok "This tablet is ALREADY a kiosk -> updating the app only."
+    ok "This phone is ALREADY a kiosk -> updating the app only."
     & $adb shell settings put global verifier_verify_adb_installs 0 *> $null
     ok "Installing latest kiosk app..."
     & $adb install -r $kiosk 2>&1 | ForEach-Object { ok $_ }
@@ -70,10 +70,10 @@ $ProvisionWork = {
     ok "DONE - app updated, still a locked kiosk."
     return
   }
-  if ($owner -notmatch "no owners") { ok "STOPPED - tablet has a different owner. Factory reset it first."; return }
+  if ($owner -notmatch "no owners") { ok "STOPPED - phone has a different owner. Factory reset it first."; return }
   $accts = (& $adb shell dumpsys account | Select-String "Accounts:\s*\d" | Out-String)
   if ($accts -notmatch "Accounts:\s*0") { ok "STOPPED - a Google account is signed in. Remove it, then retry."; return }
-  ok "Fresh tablet -> full setup."
+  ok "Fresh phone -> full setup."
   & $adb shell settings put global verifier_verify_adb_installs 0 *> $null
   & $adb shell settings put global package_verifier_enable 0 *> $null
   ok "Installing kiosk app..."
@@ -86,17 +86,17 @@ $ProvisionWork = {
   Get-ChildItem $apksDir -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
     ok ("Installing " + $_.Name + "..."); & $adb install -r $_.FullName 2>&1 | ForEach-Object { ok $_ }
   }
-  if (-not (Get-ChildItem $apksDir -Recurse -Filter *.apk -ErrorAction SilentlyContinue)) { ok "NOTE: apks\ is empty - Viber/Messenger NOT installed. Use Extract first." }
+  if (-not (Get-ChildItem $apksDir -Recurse -Filter *.apk -ErrorAction SilentlyContinue)) { ok "WARNING: apks\ is empty - Viber will NOT be installed. Extract com.viber.voip before provisioning." }
   ok "Setting device owner..."
   & $adb shell dpm set-device-owner com.laguardia.kiosk/.AdminReceiver 2>&1 | ForEach-Object { ok $_ }
   & $adb shell am start -n com.laguardia.kiosk/.KioskActivity *> $null
-  ok "DONE - the tablet is now a locked kiosk."
+  ok "DONE - the phone is now a locked kiosk."
 }
 $ExtractWork = {
   param($adb, $root, $pkg)
   function ok($m) { Write-Output ([string]$m) }
   $paths = (& $adb shell pm path $pkg) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "package:*" } | ForEach-Object { $_.Substring(8).Trim() }
-  if (-not $paths) { ok "Not installed on this tablet: $pkg"; return }
+  if (-not $paths) { ok "Not installed on this phone: $pkg"; return }
   $dest = Join-Path $root "apks\$pkg"
   if (Test-Path $dest) { Get-ChildItem $dest -File | Remove-Item -Force -ErrorAction SilentlyContinue }
   New-Item -ItemType Directory $dest -Force | Out-Null
@@ -107,7 +107,7 @@ $ExtractWork = {
 
 # ---------- window ----------
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "LaGuardia Kiosk Manager"
+$form.Text = "Company Phone Manager"
 $form.ClientSize = New-Object System.Drawing.Size((S 560),(S 530))
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
@@ -133,7 +133,7 @@ $statusBox = Add-Label "" 20 54 520 32 11 $true $cText
 $statusBox.BackColor = $cPanel
 $statusBox.TextAlign = "MiddleLeft"
 
-Add-Label "This tablet" 20 96 200 20 9 $true ([System.Drawing.Color]::Silver) | Out-Null
+Add-Label "This phone" 20 96 200 20 9 $true ([System.Drawing.Color]::Silver) | Out-Null
 $info = New-Object System.Windows.Forms.TextBox
 $info.Multiline = $true; $info.ReadOnly = $true; $info.BorderStyle = "None"
 $info.Location = New-Object System.Drawing.Point((S 20),(S 118))
@@ -153,7 +153,7 @@ function New-KButton($text,$x,$y,$w,$back,$fore) {
   $form.Controls.Add($b)
   return $b
 }
-$btnSetup      = New-KButton "Set up / Update tablet" 20  220 255 $cGreen $cText
+$btnSetup      = New-KButton "Set up / Update phone" 20  220 255 $cGreen $cText
 $btnExtract    = New-KButton "Extract app..."         285 220 255 $cBlue  $cText
 $btnRefresh    = New-KButton "Refresh"                20  272 255 $cGrey  $cText
 $btnDisconnect = New-KButton "Disconnect (safe)"      285 272 255 $cGrey  $cText
@@ -173,8 +173,10 @@ $script:prevConnected = $false
 
 function Update-Info {
   try {
+    $adb = Find-Adb
+    if (-not $adb) { $info.Text = "  ADB not found - install Platform Tools"; return }
     $devs = (& $adb devices 2>$null | Out-String)
-    if ($devs -notmatch "(?m)\tdevice\s*$") { $info.Text = "  (no tablet connected)"; return }
+    if ($devs -notmatch "(?m)\tdevice\s*$") { $info.Text = "  (no phone connected)"; return }
     $model = (& $adb shell getprop ro.product.model 2>$null | Out-String).Trim()
     $ver   = (& $adb shell getprop ro.build.version.release 2>$null | Out-String).Trim()
     $owner = (& $adb shell dpm list-owners 2>$null | Out-String)
@@ -183,36 +185,60 @@ function Update-Info {
     else                                   { $kioskTxt = "managed by another owner" }
     $appVer = ""
     if ($owner -match "laguardia\.kiosk") {
-      $appVer = ((& $adb shell dumpsys package com.laguardia.kiosk 2>$null | Select-String "versionName" | Select-Object -First 1) -replace ".*versionName=","").Trim()
+      $versionMatches = @(& $adb shell dumpsys package com.laguardia.kiosk 2>$null | Select-String "versionName" | Select-Object -First 1)
+      if ($versionMatches.Count -gt 0) {
+        $versionLine = [string]$versionMatches[0].Line
+        $appVer = ($versionLine -replace ".*versionName=","").Trim()
+      }
     }
-    $acc = ((& $adb shell dumpsys account 2>$null | Select-String "Accounts:\s*\d" | Select-Object -First 1) -replace ".*Accounts:\s*","").Trim()
+    $accountMatches = @(& $adb shell dumpsys account 2>$null | Select-String "Accounts:\s*\d" | Select-Object -First 1)
+    $acc = "unknown"
+    if ($accountMatches.Count -gt 0) {
+      $accountLine = [string]$accountMatches[0].Line
+      $acc = ($accountLine -replace ".*Accounts:\s*","").Trim()
+    }
     $lines = @()
     $lines += ("Model:    " + $model + "    Android " + $ver)
     $lines += ("Kiosk:    " + $kioskTxt + $(if ($appVer) { "   (app v" + $appVer + ")" } else { "" }))
     $lines += ("Google account(s) on device: " + $acc)
     $info.Text = ($lines -join "`r`n")
-  } catch { $info.Text = "  (could not read tablet info)" }
+  } catch {
+    Write-Log ("Phone info check failed: " + $_.Exception.Message)
+    $info.Text = "  (could not read phone info; see log)"
+  }
 }
 
 function Update-Status {
   try {
+    $adb = Find-Adb
+    if (-not $adb) {
+      $statusBox.Text = "  ADB unavailable -- install Platform Tools"
+      $statusBox.ForeColor = [System.Drawing.Color]::Gold
+      $info.Text = "  Put adb.exe in platform-tools or add it to PATH."
+      $script:prevConnected = $false
+      return
+    }
     $devs = (& $adb devices 2>$null | Out-String)
     $connected = $false
     if ($devs -match "unauthorized") {
-      $statusBox.Text = "  Tablet: UNAUTHORIZED  --  unlock it + tap 'Allow'"; $statusBox.ForeColor = [System.Drawing.Color]::Gold
+      $statusBox.Text = "  Phone: UNAUTHORIZED  --  unlock it + tap 'Allow'"; $statusBox.ForeColor = [System.Drawing.Color]::Gold
     } elseif ($devs -match "(?m)\tdevice\s*$") {
       $connected = $true
       $owner = (& $adb shell dpm list-owners 2>$null | Out-String)
-      if ($owner -match "laguardia\.kiosk") { $statusBox.Text = "  Tablet: CONNECTED  --  kiosk (managed/locked)"; $statusBox.ForeColor = [System.Drawing.Color]::LightGreen }
-      elseif ($owner -match "no owners")    { $statusBox.Text = "  Tablet: CONNECTED  --  fresh, ready to set up"; $statusBox.ForeColor = [System.Drawing.Color]::DeepSkyBlue }
-      else                                   { $statusBox.Text = "  Tablet: CONNECTED  --  managed by another owner"; $statusBox.ForeColor = [System.Drawing.Color]::Gold }
+      if ($owner -match "laguardia\.kiosk") { $statusBox.Text = "  Phone: CONNECTED  --  kiosk (managed/locked)"; $statusBox.ForeColor = [System.Drawing.Color]::LightGreen }
+      elseif ($owner -match "no owners")    { $statusBox.Text = "  Phone: CONNECTED  --  fresh, ready to set up"; $statusBox.ForeColor = [System.Drawing.Color]::DeepSkyBlue }
+      else                                   { $statusBox.Text = "  Phone: CONNECTED  --  managed by another owner"; $statusBox.ForeColor = [System.Drawing.Color]::Gold }
     } else {
-      $statusBox.Text = "  Tablet: not connected"; $statusBox.ForeColor = [System.Drawing.Color]::Silver
+      $statusBox.Text = "  Phone: not connected"; $statusBox.ForeColor = [System.Drawing.Color]::Silver
     }
     if ($connected -and -not $script:prevConnected) { Update-Info }
-    elseif (-not $connected) { $info.Text = "  (no tablet connected)" }
+    elseif (-not $connected) { $info.Text = "  (no phone connected)" }
     $script:prevConnected = $connected
-  } catch { $statusBox.Text = "  (status check error)"; $statusBox.ForeColor = [System.Drawing.Color]::Silver }
+  } catch {
+    Write-Log ("Status check failed: " + $_.Exception.Message)
+    $statusBox.Text = "  Status check error -- see log"
+    $statusBox.ForeColor = [System.Drawing.Color]::Silver
+  }
 }
 
 function Set-Busy($on) {
@@ -246,8 +272,10 @@ function Start-Work($block, $argList) {
 }
 
 function Show-PackagePicker {
+  $adb = Find-Adb
+  if (-not $adb) { [System.Windows.Forms.MessageBox]::Show("ADB not found. Install Android Platform Tools in the platform-tools folder or add adb to PATH.","Extract") | Out-Null; return $null }
   $devs = (& $adb devices 2>$null | Out-String)
-  if ($devs -notmatch "(?m)\tdevice\s*$") { [System.Windows.Forms.MessageBox]::Show("Connect an authorized tablet first.","Extract") | Out-Null; return $null }
+  if ($devs -notmatch "(?m)\tdevice\s*$") { [System.Windows.Forms.MessageBox]::Show("Connect an authorized phone first.","Extract") | Out-Null; return $null }
   $pkgs = & $adb shell pm list packages -3 2>$null | ForEach-Object { ($_ -replace "package:","").Trim() } | Where-Object { $_ } | Sort-Object
   $pf = New-Object System.Windows.Forms.Form
   $pf.Text = "Pick an app to extract"; $pf.ClientSize = New-Object System.Drawing.Size((S 380),(S 360))
@@ -266,10 +294,31 @@ function Show-PackagePicker {
   if ($res -eq "OK" -and $lb.SelectedItem) { return [string]$lb.SelectedItem } else { return $null }
 }
 
-$btnSetup.Add_Click({ Write-Log "=== Set up / Update tablet ==="; Start-Work $ProvisionWork @($adb,$root) })
-$btnExtract.Add_Click({ $pkg = Show-PackagePicker; if ($pkg) { Write-Log "=== Extract $pkg ==="; Start-Work $ExtractWork @($adb,$root,$pkg) } })
+$btnSetup.Add_Click({
+  $adbPath = Find-Adb
+  if (-not $adbPath) { Write-Log "ADB not found. Install Platform Tools in platform-tools or add adb to PATH."; Update-Status; return }
+  Write-Log "=== Set up / Update phone ==="
+  Start-Work $ProvisionWork @($adbPath,$root)
+})
+$btnExtract.Add_Click({
+  $pkg = Show-PackagePicker
+  if ($pkg) {
+    $adbPath = Find-Adb
+    if (-not $adbPath) { Write-Log "ADB not found. Install Platform Tools in platform-tools or add adb to PATH."; Update-Status; return }
+    Write-Log "=== Extract $pkg ==="
+    Start-Work $ExtractWork @($adbPath,$root,$pkg)
+  }
+})
 $btnRefresh.Add_Click({ Update-Status; Update-Info; Write-Log "Status refreshed." })
-$btnDisconnect.Add_Click({ try { & $adb kill-server 2>$null } catch {}; Write-Log "ADB stopped - safe to unplug."; $statusBox.Text = "  Tablet: disconnected (ADB stopped)"; $statusBox.ForeColor = [System.Drawing.Color]::Silver; $info.Text = "  (no tablet connected)"; $script:prevConnected = $false })
+$btnDisconnect.Add_Click({
+  $adbPath = Find-Adb
+  if ($adbPath) { try { & $adbPath kill-server 2>$null } catch {} }
+  Write-Log "ADB stopped - safe to unplug."
+  $statusBox.Text = "  Phone: disconnected (ADB stopped)"
+  $statusBox.ForeColor = [System.Drawing.Color]::Silver
+  $info.Text = "  (no phone connected)"
+  $script:prevConnected = $false
+})
 
 $form.Add_FormClosing({ if ($script:job) { Stop-Job $script:job -ErrorAction SilentlyContinue; Remove-Job $script:job -Force -ErrorAction SilentlyContinue } })
 

@@ -40,9 +40,7 @@ public class KioskActivity extends Activity {
     static final String KEY_ADMIN_PIN = "admin_pin";
     static final String KEY_MASTER_PIN = "master_pin";
 
-    static final String DEFAULT_APPS =
-            "com.viber.voip,com.facebook.orca,com.google.android.gm,com.zui.camera,"
-            + "com.google.android.apps.photos,com.google.android.apps.nbu.files";
+    static final String DEFAULT_APPS = "com.viber.voip";
     static final String DEFAULT_ADMIN_PIN = "246810";
     static final String DEFAULT_MASTER_PIN = "911911";
 
@@ -144,11 +142,12 @@ public class KioskActivity extends Activity {
         root.setPadding(60, 70, 60, 70);
 
         TextView title = new TextView(this);
-        title.setText("Company Tablet");
+        title.setText("Company Phone");
         title.setTextSize(28);
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, 0, 0, 50);
+        title.setSoundEffectsEnabled(false);
         title.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { onTitleTap(); }
         });

@@ -195,7 +195,7 @@ public class AdminActivity extends Activity {
     private void confirmRemove() {
         new AlertDialog.Builder(this)
                 .setTitle("Remove management?")
-                .setMessage("This unlocks the device and removes the kiosk lock. Use only to reconfigure or retire the tablet.")
+                .setMessage("This unlocks the device and removes the kiosk lock. Use only to reconfigure or retire the phone.")
                 .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { fullUnlock(); }
                 })

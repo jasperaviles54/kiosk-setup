@@ -1,17 +1,17 @@
-# Android Kiosk Setup Kit
+# Company Phone Kiosk Setup Kit
 
-Turns any Android tablet into a **locked, tamper-proof kiosk**. The tablet only runs the apps you allow — no settings, no other apps, no way out. A custom **device-owner** app using Android **lock task** mode. 100% free, no cloud, no subscription, no third-party dependence.
+Turns an Android phone into a **locked company phone**. It only shows the apps you allow — by default, Viber. A custom **device-owner** app uses Android **lock task** mode. 100% free, no cloud, no subscription, no third-party dependence.
 
 ---
 
 ## Features
 
 - 🔒 **Lock Task Mode** — Android device-owner lockdown; employees can't exit, install apps, or access settings
-- 🖥️ **One-Click Setup** — double-click `KioskManager.bat` to provision a fresh tablet from a PC
-- 📱 **On-Tablet Admin** — manage apps, PINs, Google accounts, and maintenance mode directly on the device (no PC needed)
+- 🖥️ **One-Click Setup** — double-click `KioskManager.bat` to provision a phone from a PC
+- 📱 **On-Phone Admin** — manage apps, PINs, Google accounts, and maintenance mode directly on the phone (no PC needed)
 - 🔄 **Key Rotation** — two PINs: servicing (`246810`) for quick Wi-Fi fixes, master (`911911`) for full admin access
-- 📦 **App Extraction** — pull Play Store apps off one tablet and sideload them onto others
-- 👤 **Single Google Account Lock** — restrict the tablet to one employee Gmail account
+- 📦 **App Extraction** — pull Viber from the phone and install it during provisioning
+- 👤 **Single Google Account Lock** — optionally restrict the phone to one employee Gmail account
 - 🛠️ **Maintenance Mode** — pause the kiosk to clear app data, remove apps, or reconfigure
 - ⬆️ **Update Detection** — Kiosk Manager auto-detects existing installations and updates without wiping
 
@@ -32,14 +32,14 @@ https://github.com/user-attachments/assets/2fe8938e-52f6-4902-ac20-11953146a55a
 | **PC Management** | PowerShell (KioskManager.ps1) |
 | **USB Communication** | ADB (Android Debug Bridge) |
 | **APK Signing** | Self-signed keystore (`kiosk.jks`) |
-| **Target Device** | Any Android tablet |
+| **Target Device** | Android phone (Android 9 or newer) |
 
 ---
 
 ## Architecture
 
 ```
-PC (Windows)                          Tablet (Android)
+PC (Windows)                          Phone (Android)
   │                                     │
   ├── KioskManager.bat                  ├── Kiosk App (device-owner)
   │     └── KioskManager.ps1           │     ├── Lock Task Mode
@@ -84,37 +84,27 @@ kiosk-setup/
 ### Prerequisites
 - Windows PC with PowerShell
 - USB data cable
-- Android tablet — factory reset, **no Google account added**
+- Android phone — no device owner or Google account signed in when you provision it
 - [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) — download and extract into the `platform-tools/` folder (provides `adb.exe`)
 
-### Prepare the Apps (one-time)
+### Set Up the Company Phone
 
-1. On one tablet, add a Google account (Admin panel → **Add Google account**) and install your desired apps from the Play Store
-2. Connect that tablet, open **Kiosk Manager**, click **Extract app**, enter the app's package name (e.g., `com.example.app`)
-3. From then on, **Set up / Update tablet** installs those exact builds on all other tablets — no Play Store needed per device
+The repository does not include Viber. Extract it from the A100CS first so the PC manager can install it during provisioning:
 
-> `apks/` ships empty on purpose. If empty, setup builds the kiosk but skips sideloading — fill it with **Extract app** first.
+1. On the phone, finish Android setup and temporarily sign in to Google Play. Install Viber.
+2. On the PC, connect the phone with a USB data cable, enable Developer options (tap **Build number** 7×) and turn on **USB debugging**. Accept the debugging prompt.
+3. Open `KioskManager.bat`, click **Extract app...**, select `com.viber.voip`, and wait for the extract to finish. Confirm files exist under `apks\com.viber.voip`.
+4. On the phone, remove the Google account from **Settings → Passwords & accounts**. Do not factory reset after extracting. The manager requires zero Google accounts when assigning device owner.
+5. Back up anything needed. Then reconnect/authorize the phone if needed and click **Set up / Update phone**. Accept **Always allow from this computer** on the phone.
+6. Wait for **DONE**. The setup installs Viber from the extracted APK and locks the phone to the kiosk.
 
-### Set Up a New Tablet
-
-**On the tablet:**
-1. **Factory reset** (Settings → System → Reset, or recovery mode)
-2. In first-time setup: connect **Wi-Fi**, but **skip the Google account** (critical — an account blocks the lockdown)
-3. Settings → About → tap **Build number 7×** → Developer options → **USB debugging ON**
-4. Plug into the PC with a data USB cable
-
-**On the PC:**
-5. Open **Kiosk Manager** and click **Set up / Update tablet**
-6. On the tablet, tick *"Always allow from this computer"* and tap **Allow**
-7. Setup installs everything and locks the tablet automatically
-
-> To unplug: click **Disconnect (safe)** first, then remove the cable.
+> If you prefer to begin from a factory reset, complete Android setup, temporarily add Google Play, install Viber, then remove the Google account before provisioning. `apks/` ships empty, so Viber must be extracted first. To unplug safely, click **Disconnect (safe)**.
 
 ---
 
-## On-Tablet Administration
+## On-Phone Administration
 
-No computer needed for day-to-day management. Tap the **"Company Tablet" title 7 times** on the kiosk home screen:
+No computer needed for day-to-day management. Tap the **"Company Phone" title 7 times** on the kiosk home screen:
 
 | PIN | Access Level | What You Can Do |
 |---|---|---|
@@ -136,7 +126,7 @@ No computer needed for day-to-day management. Tap the **"Company Tablet" title 7
 
 ## Changing Allowed Apps
 
-**Easiest:** on the tablet via Admin Settings (master PIN → tick apps → Save).
+**Easiest:** on the phone via Admin Settings (master PIN → tick apps → Save).
 
 **Adding a new app:**
 ```
@@ -144,13 +134,13 @@ platform-tools\adb.exe install -r yourapp.apk
 ```
 Then tick it in Admin Settings.
 
-The default app list lives in `kioskapp/src/.../KioskActivity.java` (`DEFAULT_APPS`) if you want to change the built-in defaults.
+The fresh-install default app list is only Viber (`com.viber.voip`). It lives in `kioskapp/src/.../KioskActivity.java` (`DEFAULT_APPS`). Existing installations keep their saved app list; change it in Admin Settings and select only Viber.
 
 ---
 
 ## Employee Google Account
 
-Lock the tablet to a single employee Google account:
+Lock the phone to a single employee Google account:
 
 1. Admin panel → **Unlock Google accounts**
 2. **Add / sign in a Google account** → sign in the employee's Gmail
@@ -167,7 +157,7 @@ Lock the tablet to a single employee Google account:
 .\build-app.ps1
 ```
 
-Then deploy: connect the tablet → **Kiosk Manager** → **Set up / Update tablet** (detects existing kiosk and updates without wiping).
+Then deploy: connect the phone → **Company Phone Manager** → **Set up / Update phone** (detects existing kiosk and updates without wiping).
 
 ---
 
@@ -175,18 +165,18 @@ Then deploy: connect the tablet → **Kiosk Manager** → **Set up / Update tabl
 
 | Problem | Solution |
 |---|---|
-| Tablet stuck in kiosk | Master PIN → **Remove Management** → device unlocks, reconfigure |
-| Tablet completely unresponsive | Boot to **recovery** (Power + Volume Up) → **Wipe data/factory reset**, then re-provision |
+| Phone stuck in kiosk | Master PIN → **Remove Management** → device unlocks, reconfigure |
+| Phone completely unresponsive | Boot to **recovery** (Power + Volume Up) → **Wipe data/factory reset**, then re-provision |
 | App needs re-registration | Master PIN → **Maintenance mode** → Settings → Apps → [App] → Storage → **Clear data** → **Re-lock kiosk** |
 
 ---
 
 ## Good to Know
 
-- **PINs** are stored on each tablet; defaults are `246810` (servicing) / `911911` (master)
+- **PINs** are stored on the phone; defaults are `246810` (servicing) / `911911` (master)
 - The app deliberately does **not** block USB installs, so it stays serviceable. Lock task still prevents employees from installing anything
 - The kiosk APK is self-signed; first install needs Play Protect's ADB check off — Kiosk Manager handles this automatically
-- Keep a tablet on **Wi-Fi**; sideloaded apps auto-update via Play Store in the background (hidden from kiosk but still update)
+- Keep the phone on **Wi-Fi**; Viber can update via Play Store in the background (hidden from kiosk but still updates)
 - Signing keystore: `kioskapp/build/kiosk.jks` (password `kioskpass`) — keep it, updates must use the same key
 - Factory reset always works because no Google account = no reset lock
 

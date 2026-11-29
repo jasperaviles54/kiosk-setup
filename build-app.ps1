@@ -4,8 +4,17 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-$JDK   = "C:\Program Files\Java\jdk-25\bin"
-$SDK   = "C:\Users\user\android-sdk"
+$JDK_HOME = $env:JAVA_HOME
+if (-not $JDK_HOME) {
+  $javac = Get-Command javac.exe -ErrorAction SilentlyContinue
+  if ($javac) { $JDK_HOME = Split-Path -Parent (Split-Path -Parent $javac.Source) }
+}
+if (-not $JDK_HOME) { throw "JDK 17+ not found. Install a JDK or set JAVA_HOME." }
+$JDK = Join-Path $JDK_HOME "bin"
+
+$SDK = $env:ANDROID_SDK_ROOT
+if (-not $SDK) { $SDK = $env:ANDROID_HOME }
+if (-not $SDK) { $SDK = Join-Path $env:LOCALAPPDATA "Android\Sdk" }
 $BT    = Join-Path $SDK "build-tools\35.0.0"
 $AJAR  = Join-Path $SDK "platforms\android-35\android.jar"
 $APP   = Join-Path $root "kioskapp"

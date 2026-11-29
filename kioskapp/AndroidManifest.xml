@@ -13,7 +13,7 @@
     </queries>
 
     <application
-        android:label="Company Kiosk"
+        android:label="Company Phone"
         android:icon="@android:drawable/ic_lock_idle_lock"
         android:allowBackup="false">
 
