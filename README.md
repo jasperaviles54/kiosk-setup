@@ -11,6 +11,7 @@ Turns an Android phone into a **locked company phone**. It only shows the apps y
 - 📱 **On-Phone Admin** — manage apps, PINs, Google accounts, and maintenance mode directly on the phone (no PC needed)
 - 🔄 **Key Rotation** — two PINs: servicing (`246810`) for quick Wi-Fi fixes, master (`911911`) for full admin access
 - 📦 **App Extraction** — pull Viber from the phone and install it during provisioning
+- **Combined Setup and App Selection** — setup/update detects installed apps and lets you choose extracted apps, including on phones already managed by the kiosk
 - 👤 **Single Google Account Lock** — optionally restrict the phone to one employee Gmail account
 - 🛠️ **Maintenance Mode** — pause the kiosk to clear app data, remove apps, or reconfigure
 - ⬆️ **Update Detection** — Kiosk Manager auto-detects existing installations and updates without wiping
@@ -95,8 +96,8 @@ The repository does not include Viber. Extract it from the A100CS first so the P
 2. On the PC, connect the phone with a USB data cable, enable Developer options (tap **Build number** 7×) and turn on **USB debugging**. Accept the debugging prompt.
 3. Open `KioskManager.bat`, click **Extract app...**, select `com.viber.voip`, and wait for the extract to finish. Confirm files exist under `apks\com.viber.voip`.
 4. On the phone, remove the Google account from **Settings → Passwords & accounts**. Do not factory reset after extracting. The manager requires zero Google accounts when assigning device owner.
-5. Back up anything needed. Then reconnect/authorize the phone if needed and click **Set up / Update phone**. Accept **Always allow from this computer** on the phone.
-6. Wait for **DONE**. The setup installs Viber from the extracted APK and locks the phone to the kiosk.
+5. Back up anything needed. Then connect/authorize exactly one phone and click **Set up / Update phone**. Review the app checklist: missing apps are preselected, while installed apps are unticked. Select Viber if needed, then click **Continue**.
+6. Wait for **DONE** and review the app installation results in the log. Setup installs the selected apps and locks the phone to the kiosk.
 
 > If you prefer to begin from a factory reset, complete Android setup, temporarily add Google Play, install Viber, then remove the Google account before provisioning. `apks/` ships empty, so Viber must be extracted first. To unplug safely, click **Disconnect (safe)**.
 
@@ -127,6 +128,17 @@ No computer needed for day-to-day management. Tap the **"Company Phone" title 7 
 ## Changing Allowed Apps
 
 **Easiest:** on the phone via Admin Settings (master PIN → tick apps → Save).
+
+**Set up/update a phone and install selected extracted apps:**
+
+1. Reopen `KioskManager.bat` after updating the manager.
+2. Connect exactly one phone, enable USB debugging, and authorize the PC.
+3. Click **Set up / Update phone**. The checklist marks package folders **Installed** or **Missing**. Missing apps start checked; installed apps start unchecked. For Messenger only, tick **Messenger (com.facebook.orca)** and leave Viber unticked, then click **Continue**.
+4. Check the log for the installation result. On the phone, open **Admin Settings → App Management**, enable the new app, then **Save & Apply**.
+
+The picker lists package folders containing APKs and standalone APKs directly under `apks/`. Split APKs are installed together. Standalone APKs are marked **Status unknown** and start unchecked because their package cannot be identified from the filename. Only checked apps are installed or updated; existing data and logins on the destination phone are preserved. Installation errors (such as incompatible Android versions, older APK versions, or mismatched signatures) appear in the log without uninstalling the existing app.
+
+**Set up / Update phone** updates the kiosk on an already managed phone and installs only checked apps. On an unmanaged phone, it also configures the kiosk as device owner (requiring no configured accounts). Existing Viber is left alone unless you explicitly tick it. You may untick all apps and continue with only the kiosk setup/update; **Cancel** stops before any installation. No separate install button is needed.
 
 **Adding a new app:**
 ```

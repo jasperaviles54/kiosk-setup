@@ -42,55 +42,57 @@ $cGrey   = [System.Drawing.Color]::FromArgb(70,84,124)
 
 # ---------- background work (separate job, keeps UI responsive) ----------
 $ProvisionWork = {
-  param($adb, $root)
+  param($adb, $root, $serial, $selectionJson, $installWorkText)
   function ok($m) { Write-Output ([string]$m) }
-  & $adb start-server *> $null
-  ok "Looking for the phone (unlock it + tap 'Allow' if asked)..."
-  $ready = $false
-  $waitSeconds = 30
-  for ($i = 0; $i -lt $waitSeconds -and -not $ready; $i++) {
-    $list = (& $adb devices | Out-String)
-    if ($list -match "(?m)\tdevice\s*$") { $ready = $true; break }
-    elseif ($list -match "unauthorized") { ok "  UNAUTHORIZED -> unlock the screen + tap 'Allow'..." }
-    elseif ($list -match "offline")      { ok "  offline -> unplug/replug the cable..." }
-    else                                  { ok "  no phone yet -> check the cable + USB debugging..." }
-    Start-Sleep -Seconds 1
-  }
-  if (-not $ready) { ok "No authorized phone found after $waitSeconds seconds. Connect it, then click Set up / Update phone again."; return }
-  ok "Device authorized."
-  $kiosk = Join-Path $root "kioskapp\build\kiosk-signed.apk"
-  if (-not (Test-Path $kiosk)) { ok "ERROR: kiosk app not found at $kiosk"; return }
-  $owner = (& $adb shell dpm list-owners | Out-String)
-  if ($owner -match "com\.laguardia\.kiosk") {
-    ok "This phone is ALREADY a kiosk -> updating the app only."
-    & $adb shell settings put global verifier_verify_adb_installs 0 *> $null
-    ok "Installing latest kiosk app..."
-    & $adb install -r $kiosk 2>&1 | ForEach-Object { ok $_ }
-    & $adb shell am start -n com.laguardia.kiosk/.KioskActivity *> $null
-    ok "DONE - app updated, still a locked kiosk."
+  $state = (& $adb -s $serial get-state 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $state -ne 'device') {
+    ok "STOPPED - the selected phone is no longer authorized/connected. Reconnect it and retry."
     return
   }
-  if ($owner -notmatch "no owners") { ok "STOPPED - phone has a different owner. Factory reset it first."; return }
-  $accts = (& $adb shell dumpsys account | Select-String "Accounts:\s*\d" | Out-String)
-  if ($accts -notmatch "Accounts:\s*0") { ok "STOPPED - a Google account is signed in. Remove it, then retry."; return }
-  ok "Fresh phone -> full setup."
-  & $adb shell settings put global verifier_verify_adb_installs 0 *> $null
-  & $adb shell settings put global package_verifier_enable 0 *> $null
-  ok "Installing kiosk app..."
-  & $adb install -r $kiosk 2>&1 | ForEach-Object { ok $_ }
-  $apksDir = Join-Path $root "apks"
-  Get-ChildItem $apksDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-    $parts = (Get-ChildItem $_.FullName -Filter *.apk -File | ForEach-Object { $_.FullName })
-    if ($parts) { ok ("Installing " + $_.Name + " (" + $parts.Count + " part(s))..."); & $adb install-multiple -r $parts 2>&1 | ForEach-Object { ok $_ } }
+  $kiosk = Join-Path $root "kioskapp\build\kiosk-signed.apk"
+  if (-not (Test-Path $kiosk)) { ok "ERROR: kiosk app not found at $kiosk"; return }
+  $owner = (& $adb -s $serial shell dpm list-owners 2>&1 | Out-String)
+  if ($LASTEXITCODE -ne 0) { ok "STOPPED - could not read device ownership: $owner"; return }
+  $managed = $owner -match 'com\.laguardia\.kiosk'
+  if (-not $managed -and $owner -notmatch 'no owners') {
+    ok "STOPPED - phone has a different owner or its ownership could not be determined."
+    return
   }
-  Get-ChildItem $apksDir -Filter *.apk -File -ErrorAction SilentlyContinue | ForEach-Object {
-    ok ("Installing " + $_.Name + "..."); & $adb install -r $_.FullName 2>&1 | ForEach-Object { ok $_ }
+  if (-not $managed) {
+    $accountOutput = (& $adb -s $serial shell dumpsys account 2>&1 | Out-String)
+    $accountCounts = @([regex]::Matches($accountOutput, 'Accounts:\s*(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
+    if ($LASTEXITCODE -ne 0 -or $accountCounts.Count -eq 0 -or @($accountCounts | Where-Object { $_ -gt 0 }).Count -gt 0) {
+      ok "STOPPED - fresh kiosk setup requires no configured accounts. Remove accounts, then retry."
+      return
+    }
   }
-  if (-not (Get-ChildItem $apksDir -Recurse -Filter *.apk -ErrorAction SilentlyContinue)) { ok "WARNING: apks\ is empty - Viber will NOT be installed. Extract com.viber.voip before provisioning." }
-  ok "Setting device owner..."
-  & $adb shell dpm set-device-owner com.laguardia.kiosk/.AdminReceiver 2>&1 | ForEach-Object { ok $_ }
-  & $adb shell am start -n com.laguardia.kiosk/.KioskActivity *> $null
-  ok "DONE - the phone is now a locked kiosk."
+  if ($managed) { ok "Existing kiosk -> update kiosk and install only selected apps." }
+  else { ok "Unmanaged phone -> set up kiosk and install only selected apps." }
+  & $adb -s $serial shell settings put global verifier_verify_adb_installs 0 *> $null
+  if (-not $managed) { & $adb -s $serial shell settings put global package_verifier_enable 0 *> $null }
+  ok "Installing latest kiosk app..."
+  $result = @(& $adb -s $serial install -r $kiosk 2>&1)
+  $installExitCode = $LASTEXITCODE
+  foreach ($line in $result) { ok $line }
+  if ($installExitCode -ne 0 -or -not ($result -match '^\s*Success\s*$')) {
+    ok "STOPPED - kiosk installation failed. Selected apps were not installed."
+    return
+  }
+  if (-not $managed) {
+    ok "Setting device owner..."
+    $result = @(& $adb -s $serial shell dpm set-device-owner com.laguardia.kiosk/.AdminReceiver 2>&1)
+    $ownerExitCode = $LASTEXITCODE
+    foreach ($line in $result) { ok $line }
+    if ($ownerExitCode -ne 0 -or -not ($result -match '^\s*Success')) {
+      ok "STOPPED - could not set device owner. Selected apps were not installed."
+      return
+    }
+  }
+  $installer = [scriptblock]::Create($installWorkText)
+  & $installer $adb $serial $selectionJson
+  $result = @(& $adb -s $serial shell am start -n com.laguardia.kiosk/.KioskActivity 2>&1)
+  if ($LASTEXITCODE -ne 0) { ok "WARNING - could not open the kiosk: $result"; return }
+  ok "DONE - kiosk ready. Review selected-app results above for any installation failures."
 }
 $ExtractWork = {
   param($adb, $root, $pkg)
@@ -103,6 +105,98 @@ $ExtractWork = {
   ok "Extracting $pkg ($($paths.Count) part(s)) - this can take a minute..."
   foreach ($p in $paths) { ok "  pulling $p"; & $adb pull $p $dest *> $null }
   ok "DONE - saved into apks\$pkg"
+}
+$InstallWork = {
+  param($adb, $serial, $selectionJson)
+  function ok($m) { Write-Output ([string]$m) }
+  $state = (& $adb -s $serial get-state 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $state -ne 'device') {
+    ok "STOPPED - the selected phone is no longer authorized/connected. Reconnect it and retry."
+    return
+  }
+  $selectedPaths = ConvertFrom-Json -InputObject $selectionJson
+  $selectedPaths = @($selectedPaths)
+  if ($selectedPaths.Count -eq 0) { ok "No apps selected."; return }
+  $succeeded = 0
+  $failed = 0
+  ok "Installing selected apps on $serial. Existing app data is kept."
+  foreach ($selectedPath in $selectedPaths) {
+    try {
+      $item = Get-Item -LiteralPath $selectedPath -ErrorAction Stop
+      if ($item.PSIsContainer) {
+        $parts = @(Get-ChildItem -LiteralPath $item.FullName -Filter *.apk -File -ErrorAction Stop | Sort-Object Name | ForEach-Object { $_.FullName })
+      } elseif ($item.Extension -eq '.apk') {
+        $parts = @($item.FullName)
+      } else {
+        throw "Selected file is not an APK."
+      }
+      if ($parts.Count -eq 0) { throw "No APK files found in the selected folder." }
+      ok ("Installing " + $item.Name + " (" + $parts.Count + " part(s))...")
+      if ($parts.Count -eq 1) {
+        $result = @(& $adb -s $serial install -r $parts[0] 2>&1)
+      } else {
+        $result = @(& $adb -s $serial install-multiple -r @parts 2>&1)
+      }
+      $installExitCode = $LASTEXITCODE
+      foreach ($line in $result) { ok $line }
+      if ($installExitCode -ne 0 -or -not ($result -match '^\s*Success\s*$')) {
+        throw "ADB did not report a successful installation (exit $installExitCode)."
+      }
+      $succeeded++
+    } catch {
+      $failed++
+      ok ("FAILED: " + $selectedPath + " - " + $_.Exception.Message)
+    }
+  }
+  ok "RESULT - $succeeded installed, $failed failed."
+  if ($succeeded -gt 0) { ok "To show new apps in the kiosk: Admin Settings > App Management > select apps > Save & Apply." }
+}
+
+function Get-ExtractedApps {
+  $apksDir = Join-Path $root 'apks'
+  foreach ($item in (Get-ChildItem -LiteralPath $apksDir -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    if ($item.PSIsContainer) {
+      $parts = @(Get-ChildItem -LiteralPath $item.FullName -Filter *.apk -File)
+    } elseif ($item.Extension -eq '.apk') {
+      $parts = @($item)
+    } else { continue }
+    if ($parts.Count -eq 0) { continue }
+    $label = switch ($item.Name) {
+      'com.facebook.orca' { 'Messenger (com.facebook.orca)' }
+      'com.viber.voip' { 'Viber (com.viber.voip)' }
+      default { $item.Name }
+    }
+    $packageName = $null
+    if ($item.PSIsContainer -and $item.Name -match '^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$') { $packageName = $item.Name }
+    [pscustomobject]@{ DisplayName = "$label - $($parts.Count) APK(s)"; Path = $item.FullName; PackageName = $packageName }
+  }
+}
+
+function Get-AppInstallChoices($adb, $serial) {
+  $packages = @(& $adb -s $serial shell pm list packages 2>&1)
+  if ($LASTEXITCODE -ne 0 -or ($packages -match '^\s*(Error|Failure|Exception)')) { throw "Could not check installed apps: $packages" }
+  $installed = @($packages | ForEach-Object { if ("$_" -match '^package:(\S+)\s*$') { $matches[1] } })
+  if ($installed.Count -eq 0) { throw 'No installed packages were returned. Reconnect the phone and retry.' }
+  foreach ($app in (Get-ExtractedApps)) {
+    $missing = $false
+    if (-not $app.PackageName) { $status = 'Status unknown' }
+    elseif ($installed -contains $app.PackageName) { $status = 'Installed' }
+    else { $status = 'Missing'; $missing = $true }
+    [pscustomobject]@{ DisplayName = "[$status] $($app.DisplayName)"; Path = $app.Path; Selected = $missing }
+  }
+}
+
+function Get-InstallTarget($adb) {
+  $deviceOutput = @(& $adb devices 2>&1)
+  if ($LASTEXITCODE -ne 0) { Write-Log "Could not list phones: $deviceOutput"; return $null }
+  $devices = @($deviceOutput | ForEach-Object {
+    if ("$_" -match '^(\S+)\t(\S+)') {
+      [pscustomobject]@{ Serial = $matches[1]; State = $matches[2] }
+    }
+  })
+  if ($devices.Count -ne 1) { Write-Log "Connect exactly one phone before setup/update."; return $null }
+  if ($devices[0].State -ne 'device') { Write-Log "Unlock the phone and authorize USB debugging, then retry."; return $null }
+  return $devices[0].Serial
 }
 
 # ---------- window ----------
@@ -294,11 +388,55 @@ function Show-PackagePicker {
   if ($res -eq "OK" -and $lb.SelectedItem) { return [string]$lb.SelectedItem } else { return $null }
 }
 
+function Show-ExtractedAppPicker($apps) {
+  $picker = New-Object System.Windows.Forms.Form
+  $picker.Text = 'Set up / Update phone - choose apps'
+  $picker.ClientSize = New-Object System.Drawing.Size((S 520),(S 410))
+  $picker.StartPosition = 'CenterParent'; $picker.FormBorderStyle = 'FixedDialog'
+  $picker.MaximizeBox = $false; $picker.MinimizeBox = $false
+  $picker.Font = New-Object System.Drawing.Font('Segoe UI',10)
+  $hint = New-Object System.Windows.Forms.Label
+  $hint.Text = "Kiosk will be installed/updated. Missing apps are preselected; installed apps are left unticked. Tick an installed app only to reinstall/update it. Existing app data is kept."
+  if (@($apps).Count -eq 0) { $hint.Text = "No extracted apps found. Continue to install/update only the kiosk, or cancel and use 'Extract app...' first." }
+  $hint.Location = New-Object System.Drawing.Point((S 12),(S 12))
+  $hint.Size = New-Object System.Drawing.Size((S 496),(S 76))
+  $list = New-Object System.Windows.Forms.CheckedListBox
+  $list.Location = New-Object System.Drawing.Point((S 12),(S 94))
+  $list.Size = New-Object System.Drawing.Size((S 496),(S 244))
+  $list.CheckOnClick = $true; $list.HorizontalScrollbar = $true
+  $list.DisplayMember = 'DisplayName'
+  foreach ($app in $apps) { [void]$list.Items.Add($app, [bool]$app.Selected) }
+  $install = New-Object System.Windows.Forms.Button
+  $install.Text = 'Continue'
+  $install.Location = New-Object System.Drawing.Point((S 252),(S 360))
+  $install.Size = New-Object System.Drawing.Size((S 144),(S 36))
+  $install.DialogResult = 'OK'
+  $cancel = New-Object System.Windows.Forms.Button
+  $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'
+  $cancel.Location = New-Object System.Drawing.Point((S 404),(S 360))
+  $cancel.Size = New-Object System.Drawing.Size((S 104),(S 36))
+  $picker.Controls.AddRange(@($hint, $list, $install, $cancel))
+  $picker.AcceptButton = $install; $picker.CancelButton = $cancel
+  try {
+    if ($picker.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+      return [pscustomobject]@{ Paths = @($list.CheckedItems | ForEach-Object { $_.Path }) }
+    }
+  } finally { $picker.Dispose() }
+}
+
 $btnSetup.Add_Click({
   $adbPath = Find-Adb
   if (-not $adbPath) { Write-Log "ADB not found. Install Platform Tools in platform-tools or add adb to PATH."; Update-Status; return }
-  Write-Log "=== Set up / Update phone ==="
-  Start-Work $ProvisionWork @($adbPath,$root)
+  $serial = Get-InstallTarget $adbPath
+  if (-not $serial) { return }
+  try {
+    $choices = @(Get-AppInstallChoices $adbPath $serial)
+    $selection = Show-ExtractedAppPicker $choices
+    if ($null -eq $selection) { return }
+    $selectionJson = ConvertTo-Json -InputObject @($selection.Paths) -Compress
+    Write-Log "=== Set up / Update phone on $serial ==="
+    Start-Work $ProvisionWork @($adbPath, $root, $serial, $selectionJson, $InstallWork.ToString())
+  } catch { Write-Log ("Could not start setup: " + $_.Exception.Message) }
 })
 $btnExtract.Add_Click({
   $pkg = Show-PackagePicker
